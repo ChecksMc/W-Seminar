@@ -14,11 +14,15 @@ any individual viewer's emotions. The FlyBrain implementation remains separate.
 3. The visualizer joins the normalized embedding and normalized emotion
    probabilities into one representation. K-nearest neighbors (KNN) create a
    similarity graph between artworks.
-4. Spectral embedding projects the neighbor graph into three dimensions, and
-   spectral clustering assigns KNN groups. The plotted axes are emergent map
-   coordinates; they are not hand-assigned valence/arousal coordinates.
-5. A new image is recognized by the CNN and placed near its nearest known
-   artworks with distance-weighted KNN interpolation.
+4. The horizontal and depth coordinates estimate positive valence and arousal.
+   For each emotion class, the visualizer calculates its average binary
+   valence/arousal labels in the training split, then weights those averages
+   by the CNN's full emotion probability distribution. The vertical coordinate
+   is the probability of the CNN's most likely emotion. Spectral clustering
+   over the KNN graph assigns the group shown by point color.
+5. A new image receives coordinates from the same emotion probabilities and
+   training-derived class averages. KNN assigns it the majority group among
+   its nearest known artworks.
 
 EmoArt's labels were produced for the dataset and do not stand in for a new
 human participant study. EmoArt's 3D location is a data visualization of model
@@ -70,13 +74,20 @@ MIT license covers project code only, not EmoArt images or annotations.
 Train the baseline for 15 epochs using the fixed 70/15/15 stratified split:
 
 ```bash
-python -m src.CNN.train
+python -m src.CNN.train --device cpu
 ```
+
+Use `--device nvidia` (or `--device cuda`) to request an NVIDIA GPU, and
+`--device auto` to select an available CUDA device or fall back to CPU. The
+default is `auto`. A forced NVIDIA/CUDA choice raises an error if CUDA is not
+available. The CPU-only PyTorch wheel installed above cannot run CUDA; install
+a CUDA-enabled PyTorch build from the official selector if you later train on
+an NVIDIA system.
 
 Select learning rate and dropout using a small validation-set grid:
 
 ```bash
-python -m src.CNN.train --tune --epochs 8
+python -m src.CNN.train --tune --epochs 8 --device cpu
 ```
 
 The tune grid trains four combinations of learning rate and dropout. Its best
@@ -95,11 +106,12 @@ written to `runs/cnn/`, including `best_model.pt`, `labels.json`, and
 `training_report.json`. Class-weighted loss helps with the strong emotion-class
 imbalance. Report balanced accuracy and macro F1 alongside ordinary accuracy.
 
-The data package includes rare emotion labels with very few examples. If any
-emotion is missing from the training partition, training raises a clear error
-instead of silently learning an impossible class. A random image split can
-still place works by the same artist or style in more than one partition, so
-the score does not establish generalization to unseen artists or cultures.
+The data package includes rare emotion labels with very few examples. Split
+creation moves a sample into the training partition when necessary so that
+every label is learnable; invalid saved splits raise a clear error. A random
+image split can still place works by the same artist or style in more than one
+partition, so the score does not establish generalization to unseen artists or
+cultures.
 
 This small CNN can run on a CPU. An Intel i7 with 32 GB RAM and NVMe storage is
 adequate for a prototype, but training time depends on the exact i7 model and
@@ -112,8 +124,8 @@ modest in memory; the 5.2 GB dataset footprint is the larger storage item.
 After training, show the top five predicted EmoArt emotion categories:
 
 ```bash
-python -m src.CNN.predict path/to/artwork.jpg
-python -m src.CNN.predict path/to/artwork.jpg --top-k 3
+python -m src.CNN.predict path/to/artwork.jpg --device cpu
+python -m src.CNN.predict path/to/artwork.jpg --top-k 3 --device cpu
 ```
 
 The printed probabilities represent the network's confidence over dataset
@@ -124,26 +136,28 @@ labels. They are not calibrated estimates of a viewer's subjective feelings.
 Generate a mouse-rotatable map from known training and validation artworks:
 
 ```bash
-python -m src.CNN.visualize
+python -m src.CNN.visualize --device cpu
 ```
 
 Optionally place a new image into the map using its nearest known artworks:
 
 ```bash
-python -m src.CNN.visualize --image path/to/artwork.jpg --neighbors 12
+python -m src.CNN.visualize --image path/to/artwork.jpg --neighbors 12 --device cpu
 ```
 
 Open `runs/visualization/emotion_space.html` in a browser. Drag to rotate,
 scroll to zoom, and hover over points for the image name, dataset emotion, CNN
 recognition, style, split, KNN group, and confidence. The KNN group is shown by
-point color. A new query is marked with a diamond and placed by inverse-distance
-weighted interpolation from its nearest neighbors. Coordinates and metadata
+point color. A new query is marked with a diamond. Coordinates and metadata
 are also saved to `emotion_space.csv`.
 
 The map uses only training and validation images as known points. The held-out
-test set stays out of this exploratory map. KNN and spectral clustering are
-unsupervised organization steps over the CNN representation and recognition
-probabilities; the 3D axis directions have no intrinsic psychological meaning.
+test set stays out of this exploratory map. Valence and arousal are indirect
+estimates based on training-set averages for each emotion category; confidence
+is the CNN's largest class probability. They describe model predictions from
+EmoArt labels, not measured reactions from an individual viewer or a validated
+simulation of Damasio's theory. KNN group colors summarize visual and emotion
+similarity in the CNN representation.
 
 ## Code structure
 
@@ -152,7 +166,7 @@ probabilities; the 3D axis directions have no intrinsic psychological meaning.
 - `src/CNN/train.py`: baseline training, grid tuning, validation selection,
   and final test metrics.
 - `src/CNN/predict.py`: emotion-label inference for one artwork.
-- `src/CNN/visualize.py`: KNN graph, 3D projection, clustering, and Plotly HTML.
+- `src/CNN/visualize.py`: emotion estimates, KNN grouping, and interactive 3D Plotly HTML.
 - `src/CNN/download_data.py`: Hugging Face archive download and safe extraction.
 - `src/Flybrain/`: separate FlyBrain project files.
 
